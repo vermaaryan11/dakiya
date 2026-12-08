@@ -23,6 +23,9 @@ spring:
         delivery.timeout.ms: 10000
     consumer:
       auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
   task:
     scheduling:
       pool:

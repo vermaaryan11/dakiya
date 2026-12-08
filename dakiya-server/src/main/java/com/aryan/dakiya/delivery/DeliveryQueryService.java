@@ -44,6 +44,16 @@ public class DeliveryQueryService {
     public record Page(List<DeliveryView> items, String nextCursor) {
     }
 
+    public record AttemptView(int attemptNo, OffsetDateTime startedAt, Integer durationMs, Integer httpStatus,
+            String error) {
+    }
+
+    /** One delivery with every attempt, oldest first. */
+    public record DeliveryDetail(UUID id, UUID eventId, UUID endpointId, String status, int attemptCount,
+            int maxAttempts, OffsetDateTime nextAttemptAt, String lastError, OffsetDateTime createdAt,
+            OffsetDateTime updatedAt, OffsetDateTime deliveredAt, List<AttemptView> attempts) {
+    }
+
     @Transactional(readOnly = true)
     public Page list(UUID applicationId, String status, int limit, String cursor) {
         if (limit < 1 || limit > 100) {
@@ -89,13 +99,25 @@ public class DeliveryQueryService {
     }
 
     @Transactional(readOnly = true)
-    public DeliveryView get(UUID applicationId, UUID deliveryId) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM deliveries WHERE id = :id AND application_id = :app")
+    public DeliveryDetail get(UUID applicationId, UUID deliveryId) {
+        DeliveryView d = jdbc.sql("SELECT " + COLUMNS + " FROM deliveries WHERE id = :id AND application_id = :app")
                 .param("id", deliveryId)
                 .param("app", applicationId)
                 .query(DeliveryView.class)
                 .optional()
                 .orElseThrow(() -> new NotFoundException("Delivery not found"));
+        List<AttemptView> attempts = jdbc.sql("""
+                SELECT a.attempt_no, a.started_at, a.duration_ms, a.http_status, a.error
+                FROM delivery_attempts a JOIN deliveries d ON d.id = a.delivery_id
+                WHERE a.delivery_id = :id AND d.application_id = :app
+                ORDER BY a.attempt_no
+                """)
+                .param("id", deliveryId)
+                .param("app", applicationId)
+                .query(AttemptView.class)
+                .list();
+        return new DeliveryDetail(d.id(), d.eventId(), d.endpointId(), d.status(), d.attemptCount(), d.maxAttempts(),
+                d.nextAttemptAt(), d.lastError(), d.createdAt(), d.updatedAt(), d.deliveredAt(), attempts);
     }
 
     private static DeliveryStatus parseStatus(String status) {

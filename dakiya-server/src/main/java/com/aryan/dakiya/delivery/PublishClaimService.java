@@ -24,30 +24,48 @@ public class PublishClaimService {
     }
 
     /**
-     * Rule R3: claims up to {@code batchSize} due PENDING rows, marks them QUEUED with a lease,
-     * and COMMITS when this method returns. Only then may the IDs go to Kafka.
+     * Rule R3: claims due PENDING rows, marks them QUEUED with a lease, and COMMITS when this
+     * method returns. Only then may the IDs go to Kafka.
      *
      * <p>FOR UPDATE SKIP LOCKED: rows another publisher has locked are skipped instead of
      * waited for, so two publishers never claim the same row and never block each other.
+     *
+     * <p>FAIR SHARING: one endpoint may have at most {@code window} deliveries QUEUED or SENDING
+     * at once. Without this, one slow receiver could fill every worker slot and starve all the
+     * others. By Little's Law, a window of 50 with a receiver taking 0.2 s caps that endpoint at
+     * about 50 / 0.2 = 250 messages per second.
      */
     @Transactional
-    public List<UUID> claimDue(int batchSize, Duration queuedLease) {
+    public List<UUID> claimDue(int batchSize, int window, Duration queuedLease) {
         return jdbc.sql("""
-                WITH due AS (
-                  SELECT id FROM deliveries
+                WITH in_flight AS (
+                  SELECT endpoint_id, count(*) AS n FROM deliveries
+                  WHERE status IN ('QUEUED','SENDING') GROUP BY endpoint_id
+                ), due AS (
+                  SELECT id, endpoint_id, next_attempt_at,
+                         row_number() OVER (PARTITION BY endpoint_id
+                                            ORDER BY next_attempt_at, id) AS rn
+                  FROM deliveries
                   WHERE status = 'PENDING' AND next_attempt_at <= now()
-                  ORDER BY next_attempt_at
-                  LIMIT :batchSize
-                  FOR UPDATE SKIP LOCKED
+                ), pick AS (
+                  SELECT due.id FROM due
+                  LEFT JOIN in_flight f ON f.endpoint_id = due.endpoint_id
+                  WHERE due.rn <= :window - COALESCE(f.n, 0)
+                  ORDER BY due.next_attempt_at LIMIT :batchSize
+                ), locked AS (
+                  SELECT d.id FROM deliveries d JOIN pick p ON p.id = d.id
+                  WHERE d.status = 'PENDING'
+                  FOR UPDATE OF d SKIP LOCKED
                 )
                 UPDATE deliveries d
                 SET status = 'QUEUED',
                     lease_until = now() + :seconds * interval '1 second',
                     updated_at = now()
-                FROM due WHERE d.id = due.id
+                FROM locked WHERE d.id = locked.id
                 RETURNING d.id
                 """)
                 .param("batchSize", batchSize)
+                .param("window", window)
                 .param("seconds", queuedLease.toMillis() / 1000.0)
                 .query(UUID.class)
                 .list();

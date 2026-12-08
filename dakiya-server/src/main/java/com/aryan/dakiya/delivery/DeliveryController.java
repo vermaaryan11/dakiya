@@ -35,7 +35,7 @@ public class DeliveryController {
     }
 
     @GetMapping("/{id}")
-    public DeliveryQueryService.DeliveryView get(@PathVariable UUID id) {
+    public DeliveryQueryService.DeliveryDetail get(@PathVariable UUID id) {
         return queries.get(CurrentApp.id(), id);
     }
 }

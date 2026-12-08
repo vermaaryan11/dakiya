@@ -45,7 +45,8 @@ public class DeliveryPublisher {
     /** One run. Never throws: an error is logged and the next run tries again. */
     public int publishOnce() {
         try {
-            List<UUID> ids = claims.claimDue(properties.publisher().batchSize(), properties.lease().queued());
+            List<UUID> ids = claims.claimDue(properties.publisher().batchSize(),
+                    properties.publisher().perEndpointWindow(), properties.lease().queued());
             if (ids.isEmpty()) {
                 return 0;
             }
