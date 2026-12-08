@@ -44,28 +44,43 @@ class PublishClaimServiceTest extends ApiOnlyTestBase {
                 created.add(data.pendingDelivery(app, endpoint));
             }
         }
+        // Both publishers race, run after run, until nothing is due. The claim picks its rows
+        // (LIMIT) before locking them (SKIP LOCKED), so the slower publisher may get fewer rows
+        // in one run; what must NEVER happen is two publishers getting the same row.
         CountDownLatch together = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<List<UUID>> a = pool.submit(() -> {
-                together.await();
-                return claims.claimDue(25, 50, Duration.ofSeconds(60));
-            });
-            Future<List<UUID>> b = pool.submit(() -> {
-                together.await();
-                return claims.claimDue(25, 50, Duration.ofSeconds(60));
-            });
+            Future<List<UUID>> a = pool.submit(() -> claimUntilNothingIsDue(together, created));
+            Future<List<UUID>> b = pool.submit(() -> claimUntilNothingIsDue(together, created));
             together.countDown();
-            Set<UUID> first = new HashSet<>(a.get());
-            Set<UUID> second = new HashSet<>(b.get());
+            List<UUID> first = a.get();
+            List<UUID> second = b.get();
 
-            assertThat(first).doesNotContainAnyElementsOf(second);
-            Set<UUID> all = new HashSet<>(first);
+            Set<UUID> claimedByBoth = new HashSet<>(first);
+            claimedByBoth.retainAll(second);
+            assertThat(claimedByBoth).as("rows claimed by both publishers").isEmpty();
+
+            List<UUID> all = new ArrayList<>(first);
             all.addAll(second);
-            assertThat(all).hasSize(40).containsExactlyInAnyOrderElementsOf(created);
+            assertThat(all).as("every row claimed exactly once").containsExactlyInAnyOrderElementsOf(created);
             for (UUID id : all) {
                 assertThat(deliveryStatus(id)).isEqualTo("QUEUED");
             }
         }
+    }
+
+    /** Claims in small batches until none of the given rows is PENDING. Returns every row it got. */
+    private List<UUID> claimUntilNothingIsDue(CountDownLatch start, List<UUID> rows) throws InterruptedException {
+        start.await();
+        List<UUID> mine = new ArrayList<>();
+        for (int run = 0; run < 200 && pendingAmong(rows) > 0; run++) {
+            mine.addAll(claims.claimDue(10, 50, Duration.ofSeconds(60)));
+        }
+        return mine;
+    }
+
+    private long pendingAmong(List<UUID> rows) {
+        return jdbc.sql("SELECT count(*) FROM deliveries WHERE status = 'PENDING' AND id IN (:ids)")
+                .param("ids", rows).query(Long.class).single();
     }
 
     @Test
