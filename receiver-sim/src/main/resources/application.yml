@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: receiver-sim
+  threads:
+    virtual:
+      enabled: true
+server:
+  port: 9090
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

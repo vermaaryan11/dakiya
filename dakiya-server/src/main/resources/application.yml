@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: dakiya
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/dakiya}
+    username: ${DB_USER:dakiya}
+    password: ${POSTGRES_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+dakiya:
+  publisher:
+    poll-interval: 100ms
+    batch-size: 200
+    per-endpoint-window: 50
+  lease:
+    queued: 60s
+    sending: 30s
+  sweeper:
+    interval: 5s
+  worker:
+    max-in-flight: 300
+  http:
+    connect-timeout: 2s
+    response-timeout: 5s
+    hard-deadline: 10s
+  retry:
+    delays: 1m, 5m, 30m, 2h, 8h
+    jitter: 0.2
