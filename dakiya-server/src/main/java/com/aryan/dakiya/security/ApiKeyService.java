@@ -37,6 +37,11 @@ public class ApiKeyService {
         return sha256Hex(apiKey);
     }
 
+    /** SHA-256 of any text as 64 lowercase hex characters. */
+    public static String sha256(String text) {
+        return sha256Hex(text);
+    }
+
     static String sha256Hex(String text) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
