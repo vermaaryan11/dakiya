@@ -1,20 +1,13 @@
 # Progress
-Current phase: 1
-Last updated: 2026-12-07
+Current phase: 2
+Last updated: 2026-12-08
 
 ## Done
 - [x] Phase 0: tools checked, Git, CLAUDE.md, docs skeleton
+- [x] Phase 1: Maven skeleton, Dockerfiles, compose.yml (5 healthy services), settings class, Testcontainers base, CI. 6 tests pass.
 
 ## In progress
-- Phase 0. Done: 0.1 OS detected (Windows 11), 0.2 tools checked,
-  0.3 `git init -b main`, 0.4 .gitignore and .gitattributes, 0.5 CLAUDE.md,
-  0.6 docs/ skeleton (PROGRESS, ARCHITECTURE, API, DATABASE, DECISIONS,
-  TESTING, RESULTS, RUNBOOK).
-- Next: write docs/learning/phase-0.md, confirm `git check-ignore .env`,
-  commit "chore: project memory and documentation skeleton" (step 0.7),
-  tag phase-0, then start Phase 1.
-- The build plan lives in instructions.txt (the plan calls it DAKIYA_BUILD_PLAN.txt).
-- Aryan asked to build quickly: skip per-phase waits and quizzes, ignore plan dates.
+- Phase 2: applications, API keys and endpoints
 
 ## Versions already checked (7 December 2026)
 - Spring Boot 4.2.0 (manages Kafka 4.4.0, Flyway 12.11.0, Jackson 3.1.8,
