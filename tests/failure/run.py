@@ -110,7 +110,7 @@ class Sender:
         if status != 201:
             sys.exit(f"could not create endpoint (status {status})")
         self.accepted = set()
-        self.replies = []  # (sent_at, status)
+        self.replies = []  # (sent_at, replied_at, status)
         self.lock = threading.Lock()
         self.run_id = uuid.uuid4().hex[:8]
 
@@ -119,8 +119,9 @@ class Sender:
         status, body = http("POST", API + "/v1/events",
                             {"type": "payment.success", "data": {"n": n}},
                             dict(self.auth, **{"Idempotency-Key": f"ft-{self.run_id}-{n}"}), timeout=30)
+        replied_at = time.time()
         with self.lock:
-            self.replies.append((sent_at, status))
+            self.replies.append((sent_at, replied_at, status))
             if status == 202:
                 self.accepted.add(body["eventId"])
 
@@ -258,7 +259,12 @@ class Outage(threading.Thread):
 
 
 def replies_during(sender, window):
-    return [s for (t, s) in sender.replies if window["from"] <= t < window["to"]]
+    """Statuses of replies RECEIVED while the service was stopped.
+
+    Reply time, not send time: a request sent just before the restart may wait for a
+    database connection, get one after the restart, save the event and rightly reply 202.
+    """
+    return [s for (_, replied, s) in sender.replies if window["from"] <= replied < window["to"]]
 
 
 def test3():

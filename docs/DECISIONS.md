@@ -195,3 +195,29 @@ Other options: Lock inside the window query (not possible: `FOR UPDATE` is not a
 functions); retry the claim at once when it returns fewer rows than asked.
 Why: The publisher runs every 100 ms, so rows skipped in one run are claimed in the next.
 What it costs us: With several worker processes, a run can occasionally do less work than it could.
+
+## Bugs found by failure testing
+
+### Bug 1: PostgreSQL down gave 500 instead of 503 on /v1/* (found 2026-12-08, failure test 4, round 2)
+What happened: while PostgreSQL was stopped, many `POST /v1/events` requests got 500 Internal Server
+Error. API.md promises 503 ("retry later").
+Cause: the API key is checked in `ApiKeyAuthenticationFilter`, a security filter that runs BEFORE
+Spring MVC. Its database lookup threw `DataAccessResourceFailureException` (Hikari could not get a
+connection within 3 s), and `ApiExceptionHandler`, which maps that exception to 503, only handles
+errors thrown inside controllers. The servlet container turned it into a 500.
+Fix: the filter catches `DataAccessResourceFailureException` (which includes
+`CannotGetJdbcConnectionException`) and `CannotCreateTransactionException`, logs the exception class
+only, and writes a 503 ProblemDetail itself.
+Test added: `ApiKeyAuthenticationFilterTest` (503, problem+json, no internal detail, chain not called).
+Nothing was lost: no 202 was ever given for an event that was not saved.
+
+### Bug 2 (in the test, not in Dakiya): requests were judged by when they were SENT (2026-12-08, test 4, round 2)
+What happened: test 4 reported a 202 "while PostgreSQL was stopped", although every accepted event
+was delivered (missing = 0).
+Cause: a request sent a moment before `docker compose start postgres` waited up to 3 s for a database
+connection, got one after the restart, saved the event and rightly replied 202. The script counted
+it as "during the outage" because it was sent then.
+Fix: `run.py` records when each reply ARRIVED and checks replies received while the service was
+stopped, which is what the plan's condition says ("while it was stopped the API never replied 202").
+A wrong 202 while PostgreSQL is down would still be caught. Round 1 had passed only because no
+request happened to straddle the restart. All three rounds were run again after both fixes.
