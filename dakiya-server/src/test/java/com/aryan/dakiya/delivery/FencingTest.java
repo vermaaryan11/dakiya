@@ -41,7 +41,7 @@ class FencingTest extends ApiOnlyTestBase {
         assertThat(second.attemptNo()).isEqualTo(first.attemptNo() + 1);
 
         // The frozen worker wakes up and reports success for attempt 1: ignored.
-        boolean saved = results.save(id, first.attemptNo(), OffsetDateTime.now(), new SendResult(200, null, 5));
+        boolean saved = results.save(id, first.attemptNo(), 6, OffsetDateTime.now(), new SendResult(200, null, 5));
 
         assertThat(saved).isFalse();
         assertThat(deliveryStatus(id)).isEqualTo("SENDING");
@@ -50,7 +50,7 @@ class FencingTest extends ApiOnlyTestBase {
         assertThat(firstAttemptError).isEqualTo("LEASE_EXPIRED");
 
         // Attempt 2's own result is accepted.
-        assertThat(results.save(id, second.attemptNo(), second.claimedAt(), new SendResult(200, null, 5))).isTrue();
+        assertThat(results.save(id, second.attemptNo(), 6, second.claimedAt(), new SendResult(200, null, 5))).isTrue();
         assertThat(deliveryStatus(id)).isEqualTo("DELIVERED");
     }
 

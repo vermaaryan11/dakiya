@@ -3,3 +3,7 @@ dakiya:
   security:
     admin-token: test-admin-token-0123456789abcdef0123456789abcdef
     master-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+  # Short retry delays so retry tests finish in seconds (same number of attempts: 6).
+  retry:
+    delays: 200ms, 200ms, 200ms, 200ms, 200ms
+    jitter: 0.2

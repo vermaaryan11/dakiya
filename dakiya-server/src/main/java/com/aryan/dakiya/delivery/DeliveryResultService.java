@@ -1,6 +1,8 @@
 package com.aryan.dakiya.delivery;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,17 +25,24 @@ public class DeliveryResultService {
     private static final Logger log = LoggerFactory.getLogger(DeliveryResultService.class);
 
     private final JdbcClient jdbc;
+    private final RetryPolicy retryPolicy;
 
-    public DeliveryResultService(JdbcClient jdbc) {
+    public DeliveryResultService(JdbcClient jdbc, RetryPolicy retryPolicy) {
         this.jdbc = jdbc;
+        this.retryPolicy = retryPolicy;
     }
 
-    /** Returns false if the result was late (fenced off) and therefore ignored. */
+    /**
+     * Saves one attempt's result. The attempt row is ALWAYS recorded when the update wins.
+     *
+     * @param maxAttempts the delivery's limit at claim time, to decide between retry and DEAD
+     * @return false if the result was late (fenced off) and therefore ignored
+     */
     @Transactional
-    public boolean save(UUID deliveryId, int attemptNo, OffsetDateTime startedAt, SendResult result) {
+    public boolean save(UUID deliveryId, int attemptNo, int maxAttempts, OffsetDateTime startedAt, SendResult result) {
         int changed = result.success()
                 ? markDelivered(deliveryId, attemptNo)
-                : markFailed(deliveryId, attemptNo, result.error());
+                : markFailed(deliveryId, attemptNo, maxAttempts, result.error());
         if (changed == 0) {
             log.info("Late result ignored for delivery {} attempt {}", deliveryId, attemptNo);
             return false;
@@ -54,8 +63,23 @@ public class DeliveryResultService {
                 .update();
     }
 
-    /** Phase 5: a failure is final. Phase 6 replaces this with retries. */
-    private int markFailed(UUID deliveryId, int attemptNo, String error) {
+    /** Attempts left: PENDING again after a growing, jittered delay. None left: DEAD. */
+    private int markFailed(UUID deliveryId, int attemptNo, int maxAttempts, String error) {
+        Optional<Duration> delay = retryPolicy.nextDelay(attemptNo, maxAttempts);
+        if (delay.isPresent()) {
+            return jdbc.sql("""
+                    UPDATE deliveries
+                    SET status = 'PENDING',
+                        next_attempt_at = now() + :seconds * interval '1 second',
+                        lease_until = NULL, last_error = :error, updated_at = now()
+                    WHERE id = :id AND status = 'SENDING' AND attempt_count = :attemptNo
+                    """)
+                    .param("id", deliveryId)
+                    .param("attemptNo", attemptNo)
+                    .param("seconds", delay.get().toMillis() / 1000.0)
+                    .param("error", error)
+                    .update();
+        }
         return jdbc.sql("""
                 UPDATE deliveries
                 SET status = 'DEAD', lease_until = NULL, last_error = :error, updated_at = now()

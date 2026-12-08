@@ -1,0 +1,10 @@
+# Profile "fast": only for failure tests and demos. Short retry delays and leases so a whole
+# outage-and-recovery story fits in a couple of minutes.
+dakiya:
+  retry:
+    delays: 2s, 5s, 10s, 20s, 40s
+  lease:
+    queued: 15s
+    sending: 15s
+  sweeper:
+    interval: 1s

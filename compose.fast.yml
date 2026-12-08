@@ -1,0 +1,10 @@
+# Short waits for failure tests and demos. Use together with compose.yml:
+#   docker compose -f compose.yml -f compose.fast.yml up -d
+# Activates the Spring profile "fast" (see application-fast.yml).
+services:
+  app-api:
+    environment:
+      SPRING_PROFILES_ACTIVE: api,fast
+  app-worker:
+    environment:
+      SPRING_PROFILES_ACTIVE: worker,fast

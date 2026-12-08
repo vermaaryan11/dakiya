@@ -86,7 +86,7 @@ public class DeliveryWorker implements AutoCloseable {
         try {
             DeliveryTargetLoader.Target target = targets.load(claim.eventId(), claim.endpointId());
             SendResult result = sender.send(target.url(), target.body(), headers(claim));
-            results.save(claim.deliveryId(), claim.attemptNo(), claim.claimedAt(), result);
+            results.save(claim.deliveryId(), claim.attemptNo(), claim.maxAttempts(), claim.claimedAt(), result);
         } catch (Exception e) {
             log.error("Attempt {} of delivery {} failed unexpectedly; the sweeper will retry it",
                     claim.attemptNo(), claim.deliveryId(), e);
