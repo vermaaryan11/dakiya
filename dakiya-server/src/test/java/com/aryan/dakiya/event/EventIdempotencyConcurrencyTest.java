@@ -2,7 +2,7 @@ package com.aryan.dakiya.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.aryan.dakiya.IntegrationTestBase;
+import com.aryan.dakiya.ApiOnlyTestBase;
 import com.aryan.dakiya.application.ApplicationService;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,24 +13,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /** The database, not Java, decides which of many identical requests wins. */
-class EventIdempotencyConcurrencyTest extends IntegrationTestBase {
+class EventIdempotencyConcurrencyTest extends ApiOnlyTestBase {
 
     @Autowired
     EventService events;
 
     @Autowired
     ApplicationService applications;
-
-    @Autowired
-    JdbcClient jdbc;
-
-    @Autowired
-    JsonMapper json;
 
     @Test
     void fiftyIdenticalRequestsAtTheSameMomentCreateExactlyOneEvent() throws Exception {

@@ -5,38 +5,25 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.aryan.dakiya.ApiTestSupport;
-import com.aryan.dakiya.TestReceiver;
+import com.aryan.dakiya.ApiOnlyTestBase;
 import java.util.List;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.ResultActions;
 
-class EventApiTest extends ApiTestSupport {
+/** POST /v1/events with the outbox: the event and its deliveries are saved together. */
+class EventApiTest extends ApiOnlyTestBase {
 
     static final String PAID = "{\"type\":\"payment.success\",\"data\":{\"orderId\":101,\"amount\":500}}";
 
-    static TestReceiver receiver = TestReceiver.start();
-
-    @Autowired
-    JdbcClient jdbc;
-
     TestApp app;
-
-    @AfterAll
-    static void stopReceiver() {
-        receiver.close();
-    }
+    TestEndpoint endpoint;
 
     @BeforeEach
     void setUp() throws Exception {
-        receiver.reset();
         app = createApp("PayApp");
-        createEndpoint(app, receiver.url("/hook"), List.of("payment.success"));
+        endpoint = createEndpoint(app, "http://receiver-sim:9090/hook", List.of("payment.success"));
     }
 
     ResultActions postEvent(String key, String body) throws Exception {
@@ -52,29 +39,71 @@ class EventApiTest extends ApiTestSupport {
         return json.readTree(result.andReturn().getResponse().getContentAsString()).get("eventId").asString();
     }
 
-    long eventRows() {
-        return jdbc.sql("SELECT count(*) FROM events WHERE application_id = ?").param(app.id()).query(Long.class).single();
+    long count(String table) {
+        return jdbc.sql("SELECT count(*) FROM " + table + " WHERE application_id = ?").param(app.id()).query(Long.class).single();
     }
 
     @Test
-    void validEventGives202AndIsDelivered() throws Exception {
-        ResultActions result = postEvent("order-101-paid", PAID)
+    void acceptingAnEventCreatesTheEventAndItsDeliveries() throws Exception {
+        String id = eventId(postEvent("order-101-paid", PAID)
                 .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.duplicate").value(false));
-        String id = eventId(result);
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andExpect(jsonPath("$.deliveries").value(1)));
 
-        assertThat(receiver.countFor(id)).isEqualTo(1);
-        String sent = receiver.received().getFirst().body();
-        assertThat(sent).contains("\"id\":\"" + id + "\"", "\"type\":\"payment.success\"", "\"orderId\":101", "\"timestamp\"");
-        String stored = jdbc.sql("SELECT body FROM events WHERE id = ?::uuid").param(id).query(String.class).single();
-        assertThat(sent).isEqualTo(stored);
+        var row = jdbc.sql("SELECT endpoint_id, status, attempt_count, max_attempts FROM deliveries WHERE event_id = ?::uuid")
+                .param(id).query().singleRow();
+        assertThat(row.get("endpoint_id")).isEqualTo(endpoint.id());
+        assertThat(row.get("status")).isEqualTo("PENDING");
+        assertThat(row.get("attempt_count")).isEqualTo(0);
+        assertThat(row.get("max_attempts")).isEqualTo(6);
+
+        String body = jdbc.sql("SELECT body FROM events WHERE id = ?::uuid").param(id).query(String.class).single();
+        assertThat(body).contains("\"id\":\"" + id + "\"", "\"type\":\"payment.success\"", "\"orderId\":101", "\"timestamp\"");
     }
 
     @Test
-    void missingIdempotencyKeyGives400() throws Exception {
+    void onlySubscribedEndpointsOfThisSenderGetADelivery() throws Exception {
+        createEndpoint(app, "http://receiver-sim:9090/second", List.of("payment.success", "refund.created"));
+        createEndpoint(app, "http://receiver-sim:9090/refunds", List.of("refund.created"));
+        TestApp other = createApp("Other");
+        createEndpoint(other, "http://receiver-sim:9090/other", List.of("payment.success"));
+
+        postEvent("order-101-paid", PAID).andExpect(jsonPath("$.deliveries").value(2));
+        assertThat(count("deliveries")).isEqualTo(2);
+    }
+
+    @Test
+    void noSubscribedEndpointSavesTheEventWithZeroDeliveries() throws Exception {
+        postEvent("refund-1", "{\"type\":\"refund.created\",\"data\":{}}")
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.deliveries").value(0));
+        assertThat(count("events")).isEqualTo(1);
+        assertThat(count("deliveries")).isZero();
+    }
+
+    @Test
+    void ifInsertingADeliveryFailsTheEventIsNotSavedEither() throws Exception {
+        // A trigger makes the delivery insert fail for this endpoint only.
+        jdbc.sql("""
+                CREATE OR REPLACE FUNCTION fail_delivery() RETURNS trigger AS $$
+                BEGIN RAISE EXCEPTION 'simulated failure'; END; $$ LANGUAGE plpgsql
+                """).update();
+        jdbc.sql("CREATE TRIGGER fail_delivery_trigger BEFORE INSERT ON deliveries FOR EACH ROW "
+                + "WHEN (NEW.endpoint_id = '" + endpoint.id() + "') EXECUTE FUNCTION fail_delivery()").update();
+        try {
+            postEvent("order-101-paid", PAID).andExpect(status().isInternalServerError());
+            assertThat(count("events")).isZero();
+            assertThat(count("deliveries")).isZero();
+        } finally {
+            jdbc.sql("DROP TRIGGER fail_delivery_trigger ON deliveries").update();
+        }
+    }
+
+    @Test
+    void missingOrTooLongIdempotencyKeyGives400() throws Exception {
         postEvent(null, PAID).andExpect(status().isBadRequest());
         postEvent("x".repeat(201), PAID).andExpect(status().isBadRequest());
-        assertThat(eventRows()).isZero();
+        assertThat(count("events")).isZero();
     }
 
     @Test
@@ -90,11 +119,12 @@ class EventApiTest extends ApiTestSupport {
         String first = eventId(postEvent("order-101-paid", PAID).andExpect(status().isAccepted()));
         String second = eventId(postEvent("order-101-paid", PAID)
                 .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.duplicate").value(true)));
+                .andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.deliveries").value(1)));
 
         assertThat(second).isEqualTo(first);
-        assertThat(eventRows()).isEqualTo(1);
-        assertThat(receiver.received()).hasSize(1);
+        assertThat(count("events")).isEqualTo(1);
+        assertThat(count("deliveries")).isEqualTo(1);
     }
 
     @Test
@@ -102,7 +132,7 @@ class EventApiTest extends ApiTestSupport {
         postEvent("order-101-paid", PAID).andExpect(status().isAccepted());
         postEvent("order-101-paid", "{\"type\":\"payment.success\",\"data\":{\"orderId\":102}}")
                 .andExpect(status().isConflict());
-        assertThat(eventRows()).isEqualTo(1);
+        assertThat(count("events")).isEqualTo(1);
     }
 
     @Test
@@ -116,22 +146,9 @@ class EventApiTest extends ApiTestSupport {
     }
 
     @Test
-    void receiverErrorGives502() throws Exception {
-        receiver.status(503);
-        postEvent("order-101-paid", PAID).andExpect(status().isBadGateway());
-    }
-
-    @Test
-    void eventWithNoSubscribedEndpointIsSavedAndSentNowhere() throws Exception {
-        postEvent("refund-1", "{\"type\":\"refund.created\",\"data\":{}}").andExpect(status().isAccepted());
-        assertThat(eventRows()).isEqualTo(1);
-        assertThat(receiver.received()).isEmpty();
-    }
-
-    @Test
     void bodyLargerThan256KbGives413() throws Exception {
         String big = "{\"type\":\"payment.success\",\"data\":{\"pad\":\"" + "x".repeat(300 * 1024) + "\"}}";
         postEvent("big", big).andExpect(status().isContentTooLarge());
-        assertThat(eventRows()).isZero();
+        assertThat(count("events")).isZero();
     }
 }

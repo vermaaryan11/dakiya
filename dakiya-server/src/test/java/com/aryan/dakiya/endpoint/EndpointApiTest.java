@@ -7,17 +7,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.aryan.dakiya.ApiTestSupport;
+import com.aryan.dakiya.ApiOnlyTestBase;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
-class EndpointApiTest extends ApiTestSupport {
-
-    @Autowired
-    JdbcClient jdbc;
+class EndpointApiTest extends ApiOnlyTestBase {
 
     @Test
     void noKeyGives401() throws Exception {

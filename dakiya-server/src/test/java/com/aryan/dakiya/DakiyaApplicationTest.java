@@ -7,7 +7,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-class DakiyaApplicationTest extends IntegrationTestBase {
+class DakiyaApplicationTest extends FullSystemTestBase {
 
     @Autowired
     DakiyaProperties properties;

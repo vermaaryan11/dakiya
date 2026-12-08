@@ -1,6 +1,7 @@
 package com.aryan.dakiya.event;
 
 import com.aryan.dakiya.common.ConflictException;
+import com.aryan.dakiya.config.DakiyaProperties;
 import com.aryan.dakiya.security.ApiKeyService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -14,7 +15,12 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Accepts an event from a sender, exactly once per Idempotency-Key.
+ * Accepts an event from a sender, exactly once per Idempotency-Key, and creates one PENDING
+ * delivery for every subscribed endpoint.
+ *
+ * <p>Rule R1: the event and ALL its deliveries are saved in ONE transaction before the API
+ * replies 202. Either everything is saved or nothing is. This is the TRANSACTIONAL OUTBOX
+ * pattern: the deliveries table is the outbox, and the publisher empties it into Kafka later.
  *
  * <p>Idempotency is enforced by the DATABASE (a unique constraint plus
  * INSERT ... ON CONFLICT DO NOTHING), not by "check first, then insert" in Java: two
@@ -25,18 +31,20 @@ public class EventService {
 
     private final JdbcClient jdbc;
     private final JsonMapper jsonMapper;
+    private final int maxAttempts;
 
-    public EventService(JdbcClient jdbc, JsonMapper jsonMapper) {
+    public EventService(JdbcClient jdbc, JsonMapper jsonMapper, DakiyaProperties properties) {
         this.jdbc = jdbc;
         this.jsonMapper = jsonMapper;
+        this.maxAttempts = properties.retry().attemptsPerCycle();
     }
 
     /**
-     * @param eventId   the event's ID (the existing one for a duplicate)
-     * @param duplicate true if this Idempotency-Key was already used with the same request
-     * @param body      the exact message text to send; null for a duplicate
+     * @param eventId    the event's ID (the existing one for a duplicate)
+     * @param duplicate  true if this Idempotency-Key was already used with the same request
+     * @param deliveries how many deliveries this event has
      */
-    public record AcceptResult(UUID eventId, boolean duplicate, String body) {
+    public record AcceptResult(UUID eventId, boolean duplicate, int deliveries) {
     }
 
     private record Existing(UUID id, String requestHash) {
@@ -63,7 +71,8 @@ public class EventService {
                 .query(UUID.class)
                 .optional();
         if (inserted.isPresent()) {
-            return new AcceptResult(eventId, false, body);
+            int deliveries = createDeliveries(applicationId, eventId, type);
+            return new AcceptResult(eventId, false, deliveries);
         }
 
         Existing existing = jdbc.sql("""
@@ -77,7 +86,28 @@ public class EventService {
         if (!existing.requestHash().equals(requestHash)) {
             throw new ConflictException("This Idempotency-Key was already used with a different request");
         }
-        return new AcceptResult(existing.id(), true, null);
+        int deliveries = jdbc.sql("SELECT count(*) FROM deliveries WHERE event_id = :eventId AND application_id = :applicationId")
+                .param("eventId", existing.id())
+                .param("applicationId", applicationId)
+                .query(Integer.class)
+                .single();
+        return new AcceptResult(existing.id(), true, deliveries);
+    }
+
+    /** One PENDING delivery per endpoint of THIS sender that subscribes to the type. */
+    private int createDeliveries(UUID applicationId, UUID eventId, String type) {
+        return jdbc.sql("""
+                INSERT INTO deliveries (id, application_id, event_id, endpoint_id, max_attempts)
+                SELECT gen_random_uuid(), :applicationId, :eventId, e.id, :maxAttempts
+                FROM endpoints e
+                JOIN endpoint_subscriptions s ON s.endpoint_id = e.id
+                WHERE e.application_id = :applicationId AND s.event_type = :type
+                """)
+                .param("applicationId", applicationId)
+                .param("eventId", eventId)
+                .param("maxAttempts", maxAttempts)
+                .param("type", type)
+                .update();
     }
 
     /** SHA-256 of the type and data, to tell a true repeat from a different request. */

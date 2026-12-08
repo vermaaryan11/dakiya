@@ -16,17 +16,20 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
-/** POST /v1/events: a sender hands Dakiya a message. */
+/**
+ * POST /v1/events: a sender hands Dakiya a message.
+ *
+ * <p>We only SAVE the event and its deliveries, then reply 202 at once. Sending happens later
+ * in the worker, so a slow or broken receiver never slows the sender down.
+ */
 @Profile("api")
 @RestController
 public class EventController {
 
     private final EventService eventService;
-    private final DirectDeliveryService directDelivery;
 
-    public EventController(EventService eventService, DirectDeliveryService directDelivery) {
+    public EventController(EventService eventService) {
         this.eventService = eventService;
-        this.directDelivery = directDelivery;
     }
 
     public record EventRequest(
@@ -34,7 +37,7 @@ public class EventController {
             JsonNode data) {
     }
 
-    public record EventResponse(UUID eventId, boolean duplicate) {
+    public record EventResponse(UUID eventId, boolean duplicate, int deliveries) {
     }
 
     @PostMapping("/v1/events")
@@ -46,14 +49,9 @@ public class EventController {
         if (request.data() == null || !request.data().isObject()) {
             throw new BadRequestException("data must be a JSON object");
         }
-        UUID applicationId = CurrentApp.id();
         EventService.AcceptResult result =
-                eventService.accept(applicationId, idempotencyKey, request.type(), request.data());
-
-        // The transaction above is closed: no database connection is held during HTTP calls.
-        if (!result.duplicate()) {
-            directDelivery.deliver(applicationId, result.eventId(), request.type(), result.body());
-        }
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(new EventResponse(result.eventId(), result.duplicate()));
+                eventService.accept(CurrentApp.id(), idempotencyKey, request.type(), request.data());
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(new EventResponse(result.eventId(), result.duplicate(), result.deliveries()));
     }
 }
