@@ -67,6 +67,9 @@ services:
       KAFKA_BOOTSTRAP: kafka:19092
       DAKIYA_ADMIN_TOKEN: ${DAKIYA_ADMIN_TOKEN:?set DAKIYA_ADMIN_TOKEN in .env}
       DAKIYA_MASTER_KEY: ${DAKIYA_MASTER_KEY:?set DAKIYA_MASTER_KEY in .env}
+      # DEVELOPMENT ONLY: plain http and the receiver-sim/localhost exceptions to the URL guard.
+      DAKIYA_URLGUARD_ALLOWHTTP: "true"
+      DAKIYA_URLGUARD_ALLOWEDHOSTS: receiver-sim,localhost
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

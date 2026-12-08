@@ -18,6 +18,7 @@ public final class TestProperties {
                 new DakiyaProperties.Worker(300),
                 new DakiyaProperties.Http(connect, response, hardDeadline),
                 new DakiyaProperties.Retry(List.of(Duration.ofMinutes(1), Duration.ofMinutes(5)), 0.2),
-                new DakiyaProperties.Security("test-admin-token", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="));
+                new DakiyaProperties.Security("test-admin-token", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+                new DakiyaProperties.UrlGuardSettings(true, List.of("localhost")));
     }
 }

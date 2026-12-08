@@ -17,16 +17,23 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReceiverState {
 
-    /** The settings that /control changes. */
-    public record Control(Mode mode, long delayMs) {
+    /** The settings that /control changes. secret null = do not check signatures. */
+    public record Control(Mode mode, long delayMs, String secret) {
+
+        @Override
+        public String toString() {
+            return "Control[mode=" + mode + ", delayMs=" + delayMs + ", secret=" + (secret == null ? "none" : "set") + "]";
+        }
     }
 
-    public record Stats(long totalHits, long uniqueIds, long repeats) {
+    /** rejected = messages refused because the signature or timestamp was wrong. */
+    public record Stats(long totalHits, long uniqueIds, long repeats, long rejected) {
     }
 
-    private final AtomicReference<Control> control = new AtomicReference<>(new Control(Mode.HEALTHY, 0));
+    private final AtomicReference<Control> control = new AtomicReference<>(new Control(Mode.HEALTHY, 0, null));
     private final Map<String, AtomicLong> hitsById = new ConcurrentHashMap<>();
     private final AtomicLong totalHits = new AtomicLong();
+    private final AtomicLong rejected = new AtomicLong();
 
     public Control control() {
         return control.get();
@@ -49,16 +56,28 @@ public class ReceiverState {
     public Stats stats() {
         long total = totalHits.get();
         long unique = hitsById.size();
-        return new Stats(total, unique, total - unique);
+        return new Stats(total, unique, total - unique, rejected.get());
     }
 
     public List<String> receivedIds() {
         return List.copyOf(hitsById.keySet());
     }
 
+    /** How many times each ID was accepted. */
+    public Map<String, Long> hits() {
+        Map<String, Long> copy = new java.util.HashMap<>();
+        hitsById.forEach((id, n) -> copy.put(id, n.get()));
+        return copy;
+    }
+
+    public void recordRejected() {
+        rejected.incrementAndGet();
+    }
+
     public void reset() {
         hitsById.clear();
         totalHits.set(0);
-        control.set(new Control(Mode.HEALTHY, 0));
+        rejected.set(0);
+        control.set(new Control(Mode.HEALTHY, 0, null));
     }
 }

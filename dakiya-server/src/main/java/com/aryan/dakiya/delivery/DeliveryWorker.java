@@ -1,6 +1,8 @@
 package com.aryan.dakiya.delivery;
 
 import com.aryan.dakiya.config.DakiyaProperties;
+import com.aryan.dakiya.security.SecretCipher;
+import com.aryan.dakiya.security.SignatureService;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,7 +25,7 @@ import org.slf4j.LoggerFactory;
  *   <li>Start the HTTP call on a virtual thread and return at once. Kafka's offset is then
  *       committed. That is safe because PostgreSQL holds the claim, and if we crash the
  *       sweeper takes the delivery back when the lease runs out.</li>
- *   <li>On the virtual thread: load, send, save the result, and ALWAYS give the permit back.</li>
+ *   <li>On the virtual thread: load, sign, send, save the result, and ALWAYS give the permit back.</li>
  * </ol>
  */
 public class DeliveryWorker implements AutoCloseable {
@@ -35,17 +37,22 @@ public class DeliveryWorker implements AutoCloseable {
     private final DeliveryTargetLoader targets;
     private final WebhookSender sender;
     private final DeliveryResultService results;
+    private final SecretCipher cipher;
+    private final SignatureService signatures;
     private final DakiyaProperties properties;
     private final Semaphore permits;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private volatile boolean stopping;
 
     public DeliveryWorker(DeliveryClaimService claims, DeliveryTargetLoader targets, WebhookSender sender,
-            DeliveryResultService results, DakiyaProperties properties) {
+            DeliveryResultService results, SecretCipher cipher, SignatureService signatures,
+            DakiyaProperties properties) {
         this.claims = claims;
         this.targets = targets;
         this.sender = sender;
         this.results = results;
+        this.cipher = cipher;
+        this.signatures = signatures;
         this.properties = properties;
         this.permits = new Semaphore(properties.worker().maxInFlight());
     }
@@ -85,7 +92,7 @@ public class DeliveryWorker implements AutoCloseable {
     private void attempt(DeliveryClaimService.Claim claim) {
         try {
             DeliveryTargetLoader.Target target = targets.load(claim.eventId(), claim.endpointId());
-            SendResult result = sender.send(target.url(), target.body(), headers(claim));
+            SendResult result = sender.send(target.url(), target.body(), headers(claim, target));
             results.save(claim.deliveryId(), claim.attemptNo(), claim.maxAttempts(), claim.claimedAt(), result);
         } catch (Exception e) {
             log.error("Attempt {} of delivery {} failed unexpectedly; the sweeper will retry it",
@@ -93,8 +100,19 @@ public class DeliveryWorker implements AutoCloseable {
         }
     }
 
-    private Map<String, String> headers(DeliveryClaimService.Claim claim) {
-        return Map.of("webhook-id", claim.eventId().toString());
+    /**
+     * Standard Webhooks headers. webhook-id is the EVENT id: the same on every retry, so the
+     * receiver can ignore repeats. The timestamp is this attempt's claim time from the
+     * database clock. We sign exactly the body we send.
+     */
+    private Map<String, String> headers(DeliveryClaimService.Claim claim, DeliveryTargetLoader.Target target) {
+        String webhookId = claim.eventId().toString();
+        long timestamp = claim.claimedAt().toEpochSecond();
+        String secret = cipher.decrypt(target.secretEncrypted());
+        return Map.of(
+                "webhook-id", webhookId,
+                "webhook-timestamp", Long.toString(timestamp),
+                "webhook-signature", signatures.sign(secret, webhookId, timestamp, target.body()));
     }
 
     /** Waits for a free permit, but gives up if the worker is stopping. */

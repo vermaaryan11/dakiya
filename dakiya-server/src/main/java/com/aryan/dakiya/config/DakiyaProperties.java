@@ -29,7 +29,14 @@ public record DakiyaProperties(
         @NotNull @Valid Worker worker,
         @NotNull @Valid Http http,
         @NotNull @Valid Retry retry,
-        @NotNull @Valid Security security) {
+        @NotNull @Valid Security security,
+        @Valid UrlGuardSettings urlGuard) {
+
+    public DakiyaProperties {
+        if (urlGuard == null) {
+            urlGuard = new UrlGuardSettings(false, List.of());
+        }
+    }
 
     /** How the publisher moves due deliveries from PostgreSQL to Kafka. */
     public record Publisher(
@@ -77,6 +84,17 @@ public record DakiyaProperties(
         @Override
         public String toString() {
             return "Security[hidden]";
+        }
+    }
+
+    /**
+     * SSRF protection. allowHttp and allowedHosts are for DEVELOPMENT only (receiver-sim,
+     * localhost). In production: allowHttp false and allowedHosts EMPTY.
+     */
+    public record UrlGuardSettings(boolean allowHttp, List<String> allowedHosts) {
+
+        public UrlGuardSettings {
+            allowedHosts = allowedHosts == null ? List.of() : List.copyOf(allowedHosts);
         }
     }
 }

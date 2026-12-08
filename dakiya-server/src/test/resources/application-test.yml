@@ -7,3 +7,6 @@ dakiya:
   retry:
     delays: 200ms, 200ms, 200ms, 200ms, 200ms
     jitter: 0.2
+  url-guard:
+    allow-http: true
+    allowed-hosts: localhost, receiver-sim

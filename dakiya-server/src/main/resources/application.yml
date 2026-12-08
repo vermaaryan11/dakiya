@@ -59,6 +59,11 @@ dakiya:
   retry:
     delays: 1m, 5m, 30m, 2h, 8h
     jitter: 0.2
+  # SSRF protection. Production: allow-http false and allowed-hosts EMPTY.
+  # Compose sets development values (receiver-sim, localhost) through environment variables.
+  url-guard:
+    allow-http: false
+    allowed-hosts: []
   security:
     admin-token: ${DAKIYA_ADMIN_TOKEN:}
     master-key: ${DAKIYA_MASTER_KEY:}

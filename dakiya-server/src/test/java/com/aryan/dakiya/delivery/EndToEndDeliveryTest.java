@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.aryan.dakiya.FullSystemTestBase;
 import com.aryan.dakiya.TestReceiver;
+import com.aryan.dakiya.security.SignatureService;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -19,12 +20,13 @@ class EndToEndDeliveryTest extends FullSystemTestBase {
 
     TestReceiver receiver;
     TestApp app;
+    TestEndpoint endpoint;
 
     @BeforeEach
     void setUp() throws Exception {
         receiver = TestReceiver.start();
         app = createApp("PayApp");
-        createEndpoint(app, receiver.url("/hook"), List.of("payment.success"));
+        endpoint = createEndpoint(app, receiver.url("/hook"), List.of("payment.success"));
     }
 
     @AfterEach
@@ -40,6 +42,13 @@ class EndToEndDeliveryTest extends FullSystemTestBase {
         await().atMost(Duration.ofSeconds(30)).until(() -> deliveryStatus(deliveryId).equals("DELIVERED"));
 
         assertThat(receiver.countFor(eventId)).isEqualTo(1);
+
+        // The receiver can verify the signature with the secret it got at registration.
+        TestReceiver.Received got = receiver.received().getFirst();
+        long timestamp = Long.parseLong(got.header("webhook-timestamp"));
+        assertThat(Math.abs(timestamp - System.currentTimeMillis() / 1000)).isLessThan(300);
+        assertThat(got.header("webhook-signature"))
+                .isEqualTo(new SignatureService().sign(endpoint.secret(), eventId, timestamp, got.body()));
         mvc.perform(get("/v1/deliveries/" + deliveryId).header("Authorization", app.bearer()))
                 .andExpect(jsonPath("$.status").value("DELIVERED"))
                 .andExpect(jsonPath("$.attemptCount").value(1))

@@ -71,7 +71,7 @@ class EndpointApiTest extends ApiOnlyTestBase {
     void appCannotReadAnotherAppsEndpoint() throws Exception {
         TestApp payApp = createApp("PayApp");
         TestApp other = createApp("Other");
-        TestEndpoint endpoint = createEndpoint(payApp, "https://example.com/hook", List.of("payment.success"));
+        TestEndpoint endpoint = createEndpoint(payApp, "http://receiver-sim:9090/hook", List.of("payment.success"));
 
         mvc.perform(get("/v1/endpoints/" + endpoint.id()).header("Authorization", other.bearer()))
                 .andExpect(status().isNotFound());
@@ -82,7 +82,8 @@ class EndpointApiTest extends ApiOnlyTestBase {
     @Test
     void badUrlsGive400() throws Exception {
         TestApp app = createApp("PayApp");
-        for (String url : List.of("ftp://example.com/x", "not a url", "http://user:pass@example.com/x", "", "https:///nohost")) {
+        for (String url : List.of("ftp://example.com/x", "not a url", "http://user:pass@example.com/x", "", "https:///nohost",
+                "http://169.254.169.254/", "http://127.0.0.1:8080/admin", "http://10.0.0.5/hook", "http://[::1]/hook")) {
             mvc.perform(post("/v1/endpoints").header("Authorization", app.bearer())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(new EndpointBody(url, List.of("payment.success")))))
@@ -96,7 +97,7 @@ class EndpointApiTest extends ApiOnlyTestBase {
         for (List<String> types : List.of(List.<String>of(), List.of("Payment.Success"), List.of("a..b"))) {
             mvc.perform(post("/v1/endpoints").header("Authorization", app.bearer())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsString(new EndpointBody("https://example.com/h", types))))
+                            .content(json.writeValueAsString(new EndpointBody("http://receiver-sim:9090/h", types))))
                     .andExpect(status().isBadRequest());
         }
     }
@@ -104,7 +105,7 @@ class EndpointApiTest extends ApiOnlyTestBase {
     @Test
     void databaseHoldsNeitherTheApiKeyNorTheSecret() throws Exception {
         TestApp app = createApp("PayApp");
-        TestEndpoint endpoint = createEndpoint(app, "https://example.com/hook", List.of("payment.success"));
+        TestEndpoint endpoint = createEndpoint(app, "http://receiver-sim:9090/hook", List.of("payment.success"));
 
         String storedHash = jdbc.sql("SELECT api_key_hash FROM applications WHERE id = ?")
                 .param(app.id()).query(String.class).single();

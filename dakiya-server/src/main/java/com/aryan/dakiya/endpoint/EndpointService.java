@@ -2,6 +2,7 @@ package com.aryan.dakiya.endpoint;
 
 import com.aryan.dakiya.common.NotFoundException;
 import com.aryan.dakiya.security.SecretCipher;
+import com.aryan.dakiya.security.UrlGuard;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
@@ -16,11 +17,13 @@ public class EndpointService {
 
     private final EndpointRepository repository;
     private final SecretCipher cipher;
+    private final UrlGuard urlGuard;
     private final SecureRandom random = new SecureRandom();
 
-    public EndpointService(EndpointRepository repository, SecretCipher cipher) {
+    public EndpointService(EndpointRepository repository, SecretCipher cipher, UrlGuard urlGuard) {
         this.repository = repository;
         this.cipher = cipher;
+        this.urlGuard = urlGuard;
     }
 
     /** The plain secret is returned to the caller once and stored only encrypted. */
@@ -29,7 +32,7 @@ public class EndpointService {
 
     @Transactional
     public CreatedEndpoint create(UUID applicationId, String url, Set<String> eventTypes) {
-        EndpointUrlRules.parse(url);
+        urlGuard.checkForRegistration(url); // SSRF check; unsafe gives 400
         String secret = newSecret();
         Endpoint endpoint = new Endpoint(UUID.randomUUID(), applicationId, url, cipher.encrypt(secret), eventTypes);
         repository.save(endpoint);

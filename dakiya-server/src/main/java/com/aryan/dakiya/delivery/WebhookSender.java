@@ -1,6 +1,7 @@
 package com.aryan.dakiya.delivery;
 
 import com.aryan.dakiya.config.DakiyaProperties;
+import com.aryan.dakiya.security.UrlGuard;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Component;
 /**
  * Sends ONE webhook over HTTP and reports what happened. It never retries by itself.
  *
+ * <p>Before sending, the URL's scheme and any IP address typed directly into it are checked
+ * again; host names are checked by SafeDnsResolver when connecting.
+ *
  * <p>Any 2xx is success. Everything else (other status, timeout, refused connection) is a
  * failure with a short error name. We read at most 1 KB of the reply: a receiver must not
  * be able to make us download a huge body. If the reply is longer, the connection is closed
@@ -41,12 +45,14 @@ public class WebhookSender {
     private final CloseableHttpClient httpClient;
     private final ScheduledExecutorService deadlineTimer;
     private final Duration hardDeadline;
+    private final UrlGuard urlGuard;
 
     public WebhookSender(CloseableHttpClient webhookHttpClient, ScheduledExecutorService webhookDeadlineTimer,
-            DakiyaProperties properties) {
+            DakiyaProperties properties, UrlGuard urlGuard) {
         this.httpClient = webhookHttpClient;
         this.deadlineTimer = webhookDeadlineTimer;
         this.hardDeadline = properties.http().hardDeadline();
+        this.urlGuard = urlGuard;
     }
 
     /**
@@ -56,6 +62,10 @@ public class WebhookSender {
      */
     public SendResult send(String url, String body, Map<String, String> headers) {
         long start = System.nanoTime();
+        if (!urlGuard.isSafeToSend(url)) {
+            log.warn("Blocked a delivery to an unsafe URL");
+            return SendResult.ofError("URL_BLOCKED", 0);
+        }
         HttpPost post;
         try {
             post = new HttpPost(url);

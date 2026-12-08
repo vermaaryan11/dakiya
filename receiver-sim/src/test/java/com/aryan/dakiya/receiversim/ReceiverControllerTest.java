@@ -82,4 +82,50 @@ class ReceiverControllerTest {
         mvc.perform(post("/reset"));
         mvc.perform(get("/control")).andExpect(jsonPath("$.mode").value("HEALTHY"));
     }
+
+    @Test
+    void hitsShowsHowOftenEachIdArrived() throws Exception {
+        hook("a");
+        hook("a");
+        hook("b");
+        mvc.perform(get("/hits"))
+                .andExpect(jsonPath("$.a").value(2))
+                .andExpect(jsonPath("$.b").value(1));
+    }
+
+    private ResultActions signedHook(String id, long timestamp, String body, String secret) throws Exception {
+        return mvc.perform(post("/hook").header("webhook-id", id)
+                .header("webhook-timestamp", String.valueOf(timestamp))
+                .header("webhook-signature", SignatureVerifier.expectedSignature(secret, id, timestamp, body))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void withASecretOnlyCorrectlySignedFreshMessagesAreAccepted() throws Exception {
+        String secret = SignatureVerifierTest.SECRET;
+        control("{\"secret\":\"" + secret + "\"}");
+        long now = System.currentTimeMillis() / 1000;
+
+        signedHook("good", now, "{\"x\":1}", secret).andExpect(status().isOk());
+        signedHook("wrong-key", now, "{\"x\":1}", "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                .andExpect(status().isUnauthorized());
+        signedHook("too-old", now - 301, "{\"x\":1}", secret).andExpect(status().isUnauthorized());
+        signedHook("future", now + 301, "{\"x\":1}", secret).andExpect(status().isUnauthorized());
+        hook("unsigned").andExpect(status().isUnauthorized());
+
+        mvc.perform(get("/stats"))
+                .andExpect(jsonPath("$.uniqueIds").value(1))
+                .andExpect(jsonPath("$.rejected").value(4));
+    }
+
+    @Test
+    void controlNeverShowsTheSecretAndEmptySecretTurnsChecksOff() throws Exception {
+        control("{\"secret\":\"" + SignatureVerifierTest.SECRET + "\"}");
+        mvc.perform(get("/control"))
+                .andExpect(jsonPath("$.verifySignatures").value(true))
+                .andExpect(jsonPath("$.secret").doesNotExist());
+        control("{\"secret\":\"\"}");
+        mvc.perform(get("/control")).andExpect(jsonPath("$.verifySignatures").value(false));
+        hook("a").andExpect(status().isOk());
+    }
 }
