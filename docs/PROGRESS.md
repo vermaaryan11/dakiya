@@ -1,13 +1,14 @@
 # Progress
-Current phase: 2
+Current phase: 3
 Last updated: 2026-12-08
 
 ## Done
 - [x] Phase 0: tools checked, Git, CLAUDE.md, docs skeleton
 - [x] Phase 1: Maven skeleton, Dockerfiles, compose.yml (5 healthy services), settings class, Testcontainers base, CI. 6 tests pass.
+- [x] Phase 2: applications, hashed API keys, AES-GCM endpoint secrets, Spring Security filters, endpoint API. 26 tests pass; curl demo done.
 
 ## In progress
-- Phase 2: applications, API keys and endpoints
+- Phase 3: events with direct delivery (the deliberately bad version)
 
 ## Versions already checked (7 December 2026)
 - Spring Boot 4.2.0 (manages Kafka 4.4.0, Flyway 12.11.0, Jackson 3.1.8,
