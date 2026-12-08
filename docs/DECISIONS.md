@@ -211,6 +211,15 @@ only, and writes a 503 ProblemDetail itself.
 Test added: `ApiKeyAuthenticationFilterTest` (503, problem+json, no internal detail, chain not called).
 Nothing was lost: no 202 was ever given for an event that was not saved.
 
+Follow-up (the next three rounds still showed a few 500s per outage): at the moment PostgreSQL
+shuts down it ends open connections with SQL state 57P01 ("terminating connection due to
+administrator command"). Hibernate reports that as a generic `JpaSystemException`, not as a
+resource failure. Fix: one rule, `StorageFailures.isUnavailable`, used by both the filter and
+`ApiExceptionHandler`: resource-failure exceptions, or any cause that is an `SQLException` with SQL
+state class 08 (connection) or 57 (operator intervention), mean 503. Other database errors (for
+example bad SQL, state 42) stay 500 so real bugs are not hidden.
+Tests added: `StorageFailuresTest`, and the shutdown case in `ApiKeyAuthenticationFilterTest`.
+
 ### Bug 2 (in the test, not in Dakiya): requests were judged by when they were SENT (2026-12-08, test 4, round 2)
 What happened: test 4 reported a 202 "while PostgreSQL was stopped", although every accepted event
 was delivered (missing = 0).

@@ -3,6 +3,7 @@ package com.aryan.dakiya.security;
 import com.aryan.dakiya.application.Application;
 import com.aryan.dakiya.application.ApplicationRepository;
 import com.aryan.dakiya.common.ProblemWriter;
+import com.aryan.dakiya.common.StorageFailures;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,12 +13,10 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -63,8 +62,10 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
             Optional<Application> found;
             try {
                 found = applications.findByApiKeyHash(apiKeyService.hash(apiKey));
-            } catch (DataAccessResourceFailureException | CannotCreateTransactionException e) {
-                // DataAccessResourceFailureException also covers CannotGetJdbcConnectionException.
+            } catch (RuntimeException e) {
+                if (!StorageFailures.isUnavailable(e)) {
+                    throw e;
+                }
                 log.warn("Database unavailable while checking an API key: {}", e.getClass().getSimpleName());
                 problems.write(response, HttpStatus.SERVICE_UNAVAILABLE, "Storage is temporarily unavailable; please retry");
                 return;
