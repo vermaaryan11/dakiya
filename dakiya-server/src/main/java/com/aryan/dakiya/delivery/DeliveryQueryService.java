@@ -139,7 +139,7 @@ public class DeliveryQueryService {
         static Cursor decode(String cursor) {
             try {
                 String text = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
-                String[] parts = text.split("\|", 2);
+                String[] parts = text.split("\\|", 2);
                 return new Cursor(OffsetDateTime.parse(parts[0]), UUID.fromString(parts[1]));
             } catch (RuntimeException e) {
                 throw new BadRequestException("cursor is not valid");
