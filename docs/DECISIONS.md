@@ -97,3 +97,101 @@ closes one context before the other starts.
 Other options: A switch to turn the scheduler off (a new setting not in the plan).
 Why: Uses only Spring's own features; tests stay deterministic.
 What it costs us: Switching contexts costs a few seconds each time.
+
+## Decision 12: Leases instead of "the worker promises to finish" (2026-12-08)
+Problem: A worker can die at any moment (killed, out of memory, machine lost). The row it was
+working on must not stay stuck forever.
+Choice: Every claim sets `lease_until = now() + N seconds` (QUEUED: 60 s, SENDING: 30 s by default).
+The sweeper runs every 5 s and moves rows whose lease has passed back to PENDING (or to DEAD
+if a SENDING row has no attempts left). A lost SENDING attempt is recorded as `LEASE_EXPIRED`.
+Other options: Heartbeats from the worker; a coordinator that tracks live workers.
+Why: Only the database clock is needed (R9). No worker has to be alive to fix a problem it caused.
+What it costs us: After a crash, the message waits until the lease runs out (up to 30 s).
+And if the worker had already sent the message before dying, the receiver gets it twice
+(at-least-once). The receiver can ignore the repeat because `webhook-id` stays the same.
+
+## Decision 13: Fencing with attempt_count (2026-12-08)
+Problem: A slow worker can finish AFTER its lease ran out and the row was given to another
+worker. Without protection, its old result would overwrite the new one.
+Choice: The claim increases `attempt_count` (R5) and the worker remembers the number it got.
+A result is saved only `WHERE status = 'SENDING' AND attempt_count = :claimedNumber` (R6).
+Zero rows changed = "late result ignored", nothing else is written.
+Other options: A separate random token per claim.
+Why: `attempt_count` already exists and only ever goes up, so it works as a fencing token for free.
+What it costs us: Replay must NEVER reset `attempt_count`; it raises `max_attempts` instead (Decision 15).
+
+## Decision 14: Fair sharing with a per-endpoint window; Little's Law (2026-12-08)
+Problem: One slow receiver with 10,000 due messages could take every worker slot, so healthy
+receivers would wait behind it.
+Choice: The publisher only claims a row if its endpoint has fewer than `per-endpoint-window`
+(50) deliveries QUEUED or SENDING. The HTTP pool allows at least `window` connections per address.
+Numbers (Little's Law: in-flight = rate x time): with a window of 50 and a receiver that takes
+0.2 s, one endpoint gets at most about 50 / 0.2 = 250 messages per second. A receiver that takes
+2 s gets at most 25 per second, and can never hold more than 50 of the 300 worker slots (`max-in-flight`).
+Other options: A queue per endpoint; weighted round-robin in the worker.
+Why: One SQL statement in a place we already have, no new moving parts.
+What it costs us: The claim query is heavier (a window function over due rows).
+
+## Decision 15: Retries, DEAD and replay (2026-12-08)
+Problem: Receivers fail for a while (deploys, outages). Retrying at once makes it worse.
+Choice: Delays 1 m, 5 m, 30 m, 2 h, 8 h, each changed randomly by up to +/-20 % (jitter), so
+6 attempts per cycle; then DEAD. Every non-2xx answer, timeout or connection failure is
+retried. Replay is allowed only for DEAD rows: `status = PENDING`, `next_attempt_at = now()`,
+`max_attempts = attempt_count + 6`. `RetryPolicy` is plain Java with the random source passed in.
+Other options: Reset `attempt_count` to 0 on replay; retry 4xx differently from 5xx.
+Why: Keeping `attempt_count` growing keeps fencing safe (R5). Jitter stops thousands of
+messages that failed together from all retrying in the same second.
+What it costs us: Attempt numbers after a replay start from 7, which looks odd at first.
+The replay `UPDATE ... WHERE status = 'DEAD'` makes two replays at the same moment safe: only one changes a row.
+
+## Decision 16: Signature details (2026-12-08)
+Problem: FoodApp must be able to check that a message truly came from Dakiya and was not changed.
+Choice: Standard Webhooks: `webhook-id` = the EVENT ID (the same on every retry and replay, and the
+same for every endpoint), `webhook-timestamp` = the database time of this claim in Unix seconds
+(R9), `webhook-signature` = `v1,` + base64(HMAC-SHA256(key, id.timestamp.body)). The body is the
+exact stored text, so the signed bytes are the sent bytes. Checked against the official test vector.
+Other options: Use the delivery ID as `webhook-id`.
+Why: The receiver deduplicates by `webhook-id`; one event is one business fact, whichever endpoint it reaches.
+What it costs us: Secrets are decrypted on every attempt (cheap: AES-GCM in memory).
+
+## Decision 17: URL safety (SSRF) is checked twice (2026-12-08)
+Problem: A sender could register `http://169.254.169.254/` or `localhost` and use Dakiya to reach
+private services. A host that is safe today can point somewhere private tomorrow (DNS rebinding).
+Choice: `UrlGuard` checks at registration (400), and a custom Apache HttpClient `DnsResolver`
+(`SafeDnsResolver`) checks again at connect time, so the connection uses exactly the addresses
+that were checked. IP addresses typed into the URL are checked before connecting. Redirects are
+never followed. A blocked attempt fails with `URL_BLOCKED` and is retried like other failures.
+`dakiya.url-guard.allowed-hosts` and `allow-http` exist only for development (receiver-sim,
+localhost); `application.yml` keeps them off and empty, and only Compose and tests turn them on.
+Other options: An outgoing proxy with its own rules.
+Why: Checking only at registration is not enough; checking only at send time gives senders no early error.
+What it costs us: DNS is resolved on every new connection (pooled connections are reused).
+
+## Decision 18: receiver-sim gets GET /hits (2026-12-08)
+Problem: Failure test 5 (lost replies) must show which IDs arrived more than once. `/stats` only
+gives totals and `/received-ids` only gives the list of IDs.
+Choice: Add `GET /hits` returning `{ id: count }` for every accepted ID. This is a small addition
+to the test receiver that the plan did not list.
+Why: The failure test can then say exactly which IDs were repeated and how often.
+What it costs us: Nothing in Dakiya itself; receiver-sim keeps one more map view.
+
+## Decision 19: Phase 4 to 7 code was written before it was tested; tags go on tested commits (2026-12-08)
+Problem: To move fast, the code for Phases 4 to 7 was committed phase by phase and only then
+compiled and tested together. One compile error (a regex escape in the cursor decoder) was found.
+Choice: Fixes are separate `fix:` commits. The tags `phase-4` to `phase-7` are placed on the commits
+after the fixes and docs, so every tag points at code that compiles and passes the whole suite.
+Why: A tag must mean "this works", even if the commit history in between does not.
+What it costs us: The commits for Phases 4 to 6 on their own do not all compile.
+
+## Decision 20: Two publishers at once may each claim fewer rows per run (2026-12-08)
+Problem: The fair-window claim (plan step 5.6) picks its rows with `LIMIT` first and locks them
+with `FOR UPDATE SKIP LOCKED` afterwards. When two publishers run at the same moment, the second
+one picks the same top rows, finds them locked, skips them, and may get zero rows in that run.
+My first test wrongly expected both publishers together to claim every due row in ONE run.
+Choice: Keep the plan's SQL. The test now makes both publishers race, run after run, until nothing
+is due, and then checks the real promise: no row was claimed by both, and every row was claimed
+exactly once and is QUEUED.
+Other options: Lock inside the window query (not possible: `FOR UPDATE` is not allowed with window
+functions); retry the claim at once when it returns fewer rows than asked.
+Why: The publisher runs every 100 ms, so rows skipped in one run are claimed in the next.
+What it costs us: With several worker processes, a run can occasionally do less work than it could.
