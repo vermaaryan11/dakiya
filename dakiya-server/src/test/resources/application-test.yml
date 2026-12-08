@@ -1,0 +1,5 @@
+# Test-only values. Never real secrets.
+dakiya:
+  security:
+    admin-token: test-admin-token-0123456789abcdef0123456789abcdef
+    master-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=

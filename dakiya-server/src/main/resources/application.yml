@@ -47,3 +47,6 @@ dakiya:
   retry:
     delays: 1m, 5m, 30m, 2h, 8h
     jitter: 0.2
+  security:
+    admin-token: ${DAKIYA_ADMIN_TOKEN:}
+    master-key: ${DAKIYA_MASTER_KEY:}

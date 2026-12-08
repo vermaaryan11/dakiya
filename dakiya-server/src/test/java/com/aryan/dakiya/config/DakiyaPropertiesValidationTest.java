@@ -32,7 +32,9 @@ class DakiyaPropertiesValidationTest {
                     "dakiya.http.response-timeout=5s",
                     "dakiya.http.hard-deadline=10s",
                     "dakiya.retry.delays=1m,5m",
-                    "dakiya.retry.jitter=0.2");
+                    "dakiya.retry.jitter=0.2",
+                    "dakiya.security.admin-token=test-token",
+                    "dakiya.security.master-key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
 
     @Test
     void goodSettingsStart() {
@@ -48,6 +50,12 @@ class DakiyaPropertiesValidationTest {
     @Test
     void jitterAboveOneIsRefused() {
         runner.withPropertyValues("dakiya.retry.jitter=1.5")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void blankAdminTokenIsRefused() {
+        runner.withPropertyValues("dakiya.security.admin-token=")
                 .run(context -> assertThat(context).hasFailed());
     }
 

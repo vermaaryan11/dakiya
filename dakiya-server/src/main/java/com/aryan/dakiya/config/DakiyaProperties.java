@@ -5,6 +5,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
@@ -27,7 +28,8 @@ public record DakiyaProperties(
         @NotNull @Valid Sweeper sweeper,
         @NotNull @Valid Worker worker,
         @NotNull @Valid Http http,
-        @NotNull @Valid Retry retry) {
+        @NotNull @Valid Retry retry,
+        @NotNull @Valid Security security) {
 
     /** How the publisher moves due deliveries from PostgreSQL to Kafka. */
     public record Publisher(
@@ -63,6 +65,18 @@ public record DakiyaProperties(
         /** One first try plus one try after each delay. */
         public int attemptsPerCycle() {
             return delays.size() + 1;
+        }
+    }
+
+    /**
+     * Secrets, read from environment variables (never written in application.yml).
+     * adminToken protects /admin; masterKey (32 bytes, base64) encrypts endpoint secrets.
+     */
+    public record Security(@NotBlank String adminToken, @NotBlank String masterKey) {
+
+        @Override
+        public String toString() {
+            return "Security[hidden]";
         }
     }
 }
