@@ -1,6 +1,6 @@
 # Progress
-Current phase: 8
-Last updated: 2026-12-08
+Current phase: 9 (Phase 8 waits for one full test run)
+Last updated: 2026-12-09
 
 ## Done
 - [x] Phase 0: tools checked, Git, CLAUDE.md, docs skeleton
@@ -19,7 +19,12 @@ Last updated: 2026-12-08
 - Phases 4 to 7 were written first and tested together; see DECISIONS.md 19 and 20.
 
 ## In progress
-- Phase 8: failure tests (tests/failure/run.py) three times, load comparison v0-direct vs Dakiya
+- Phase 8: failure tests 15 of 15 passed (0 of 11,333 accepted events missing) and the load comparison
+  v0-direct vs Dakiya are written up in RESULTS.md; two 500-instead-of-503 bugs fixed (DECISIONS.md).
+  Still to do: `./mvnw verify` with Docker running, record the test count here, tag phase-8, quiz.
+- Phase 9: README (results, what breaks, design principles, limitations at 100x), INTERVIEW.md
+  (24 questions) and learning/phase-9.md written. Still to do: fresh-clone check, secret search,
+  clean-up, CI check, resume bullets, tags phase-9 and v1.0. No push without asking.
 
 ## Versions already checked (7 December 2026)
 - Spring Boot 4.2.0 (manages Kafka 4.4.0, Flyway 12.11.0, Jackson 3.1.8,
