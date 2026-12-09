@@ -52,22 +52,28 @@ Two runs stalled and are reported too. Read
 all numbers, commands and the spread across runs are in [docs/RESULTS.md](docs/RESULTS.md).
 
 ## Run it
-Needs Docker Desktop and Git. From the project folder:
+Needs Docker Desktop (running), Git and curl. The commands are Bash: on Windows use Git Bash, not
+PowerShell. From the project folder:
 ```bash
-cp .env.example .env              # then replace the three values (see the comments in it)
-docker compose up -d --build --wait   # PostgreSQL, Kafka, API, worker, receiver-sim
-curl http://127.0.0.1:8080/actuator/health
+cp .env.example .env
+# Replace the three "change-me" values with random ones, for example:
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|; \
+        s|^DAKIYA_ADMIN_TOKEN=.*|DAKIYA_ADMIN_TOKEN=$(openssl rand -hex 32)|; \
+        s|^DAKIYA_MASTER_KEY=.*|DAKIYA_MASTER_KEY=$(openssl rand -base64 32)|" .env
+docker compose up -d --build --wait   # PostgreSQL, Kafka, API, worker, receiver-sim; first build takes minutes
+curl http://127.0.0.1:8080/actuator/health   # {"groups":["liveness","readiness"],"status":"UP"}
 ```
-On Windows, prefer `127.0.0.1` over `localhost` in scripts (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
+On Windows, use `127.0.0.1`, not `localhost` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
+Never commit `.env`; it is in `.gitignore`.
 
 ## Try it
 ```bash
 ADMIN=$(grep DAKIYA_ADMIN_TOKEN .env | cut -d= -f2)
 
-# 1. Register a sender; copy the apiKey (shown once)
+# 1. Register a sender. The reply holds "apiKey"; it is shown only once.
 curl -s -X POST 127.0.0.1:8080/admin/applications -H "X-Admin-Token: $ADMIN" \
   -H "Content-Type: application/json" -d '{"name":"PayApp"}'
-KEY=dak_...
+KEY=dak_...        # paste the whole apiKey value from the reply above
 
 # 2. Register a receiver (receiver-sim plays FoodApp); the reply holds its signing secret
 curl -s -X POST 127.0.0.1:8080/v1/endpoints -H "Authorization: Bearer $KEY" \
@@ -79,19 +85,27 @@ curl -s -X POST 127.0.0.1:8080/v1/events -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" -H "Idempotency-Key: order-17-paid" \
   -d '{"type":"payment.success","data":{"orderId":17,"amount":499}}'
 
-# 4. See it delivered
-curl -s 127.0.0.1:8080/v1/deliveries/summary -H "Authorization: Bearer $KEY"
-curl -s 127.0.0.1:9090/stats
+# 4. See it delivered (within a second or two)
+curl -s 127.0.0.1:8080/v1/deliveries/summary -H "Authorization: Bearer $KEY"   # "DELIVERED":1
+curl -s 127.0.0.1:9090/stats                                                   # "uniqueIds":1
 
-# 5. Break the receiver, watch retries, then replay a DEAD delivery
+# 5. Break the receiver and send another event: it is retried, then becomes DEAD
 curl -s -X PUT 127.0.0.1:9090/control -H "Content-Type: application/json" -d '{"mode":"DOWN"}'
-curl -s "127.0.0.1:8080/v1/deliveries?status=DEAD" -H "Authorization: Bearer $KEY"
+curl -s -X POST 127.0.0.1:8080/v1/events -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -H "Idempotency-Key: order-18-paid" \
+  -d '{"type":"payment.success","data":{"orderId":18,"amount":99}}'
+curl -s "127.0.0.1:8080/v1/deliveries?status=DEAD" -H "Authorization: Bearer $KEY"   # copy "id"
+
+# 6. Repair the receiver, then replay the DEAD delivery
+curl -s -X PUT 127.0.0.1:9090/control -H "Content-Type: application/json" -d '{"mode":"HEALTHY"}'
 curl -s -X POST 127.0.0.1:8080/v1/deliveries/<id>/replay -H "Authorization: Bearer $KEY"
+curl -s 127.0.0.1:8080/v1/deliveries/summary -H "Authorization: Bearer $KEY"   # "DELIVERED":2
 ```
-With the normal profile retries wait 1 m, 5 m, 30 m, 2 h, 8 h, so step 5 takes hours. For a demo,
-start with `docker compose -f compose.yml -f compose.fast.yml up -d --build --wait`
-(2 s, 5 s, 10 s, 20 s, 40 s). Full API: [docs/API.md](docs/API.md), including how a receiver
-verifies the signature.
+With the normal profile retries wait 1 m, 5 m, 30 m, 2 h, 8 h, so step 5 takes about 11 hours.
+For a demo, first restart with short waits (2 s, 5 s, 10 s, 20 s, 40 s; DEAD after about 90 s):
+`docker compose -f compose.yml -f compose.fast.yml up -d --build --wait`.
+Full API: [docs/API.md](docs/API.md), including how a receiver verifies the signature.
+Stop with `docker compose stop` (keeps the data).
 
 ## What breaks -> what happens
 "Lease" = a time limit on a claim. If the claimer has not finished by then, the sweeper
@@ -161,6 +175,8 @@ At 100 times the traffic, in the order I expect things to break:
 | No metrics dashboard | Today I find problems by reading logs and SQL. | Metrics for backlog size, DEAD count, delivery latency and per-endpoint failure rate, with alerts. |
 
 ## Tests
+Needs JDK 21 or newer (for `./mvnw`), Docker running (Testcontainers starts PostgreSQL and Kafka),
+and Python 3 (for the failure tests).
 ```bash
 docker compose stop                                   # Docker has little memory on this laptop
 ./mvnw verify                                         # JUnit tests, Testcontainers for PostgreSQL and Kafka
