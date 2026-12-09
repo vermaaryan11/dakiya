@@ -78,3 +78,19 @@ replies lost, three rounds each) 0 of 11,333 accepted events were lost.
 | 22 | What do your tests NOT prove? | One laptop, one broker, one database, one worker copy. Not: longer outages, several failures at once, a lost disk, network partitions, real cluster throughput. On this laptop delivery fell behind at 200 req/s, and two load runs stalled. | RESULTS.md "Limitations" |
 | 23 | What breaks first at 100x traffic? | PostgreSQL writes: every event is several writes (event, deliveries, status changes, attempt rows). Then the single broker and single database as points of failure, then table growth with no retention. I would measure first, then batch updates and partition tables. | README "Limitations" |
 | 24 | Did you use AI? | Yes. Claude Code wrote much of the code; I chose the design and trade-offs, ran the failure tests and experiments, and can explain the delivery engine. | everything |
+
+## Resume bullets
+Numbers only from [RESULTS.md](RESULTS.md) and the test run recorded in [PROGRESS.md](PROGRESS.md).
+
+With numbers:
+- Built a webhook delivery platform (Spring Boot, PostgreSQL, Kafka); lost 0 of 11,333 accepted events across 5 failure scenarios (worker, broker, database, receiver, lost replies), 3 rounds each.
+- Cut the sender's wait (API p95, not delivery time) from 211.1 ms to 15.8 ms at 50 req/s by replacing a synchronous call with a transactional outbox and Kafka workers.
+- Secured deliveries with HMAC-SHA256 signatures, SSRF protection and idempotency keys; 162 JUnit/Testcontainers tests run in CI.
+
+Without numbers:
+- Built a webhook delivery platform with Spring Boot, PostgreSQL and Kafka that survives worker, broker and database outages without losing accepted events.
+- Moved delivery off the request path with a transactional outbox, leases and fencing tokens, so the sender no longer waits for the receiver.
+- Secured deliveries with HMAC-SHA256 signatures, SSRF protection and idempotency keys; tested with JUnit and Testcontainers in CI.
+
+Be ready to say: the 15.8 ms is how long the sender waits, not how fast messages arrive; end-to-end
+delivery was slower than a direct call (p50 283.6 ms vs 207.9 ms), and all of it was measured on one laptop.
