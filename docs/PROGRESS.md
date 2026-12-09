@@ -1,5 +1,5 @@
 # Progress
-Current phase: 9
+Current phase: 9 done (core complete); Phase 10 optional
 Last updated: 2026-12-10
 
 ## Done
@@ -20,6 +20,11 @@ Last updated: 2026-12-10
 - [x] Phase 8: failure tests 15 of 15 passed (0 of 11,333 accepted events missing, 0 DEAD); load comparison
       v0-direct vs Dakiya in RESULTS.md; two 500-instead-of-503 bugs fixed (DECISIONS.md).
       162 tests pass (148 dakiya-server + 14 receiver-sim), 2026-12-10.
+-## In progress
+- Not pushed to GitHub yet (waiting for Aryan's OK). CI on GitHub not seen green yet.
+- Quizzes: Phase 8 quiz and the final mock interview.
+
+d. Nothing removed in clean-up. 162 tests pass.
 
 ## In progress
 - Phase 9: README (results, what breaks, design principles, limitations at 100x), INTERVIEW.md
