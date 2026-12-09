@@ -198,35 +198,53 @@ What it costs us: With several worker processes, a run can occasionally do less 
 
 ## Bugs found by failure testing
 
-### Bug 1: PostgreSQL down gave 500 instead of 503 on /v1/* (found 2026-12-08, failure test 4, round 2)
-What happened: while PostgreSQL was stopped, many `POST /v1/events` requests got 500 Internal Server
-Error. API.md promises 503 ("retry later").
-Cause: the API key is checked in `ApiKeyAuthenticationFilter`, a security filter that runs BEFORE
-Spring MVC. Its database lookup threw `DataAccessResourceFailureException` (Hikari could not get a
-connection within 3 s), and `ApiExceptionHandler`, which maps that exception to 503, only handles
-errors thrown inside controllers. The servlet container turned it into a 500.
-Fix: the filter catches `DataAccessResourceFailureException` (which includes
-`CannotGetJdbcConnectionException`) and `CannotCreateTransactionException`, logs the exception class
-only, and writes a 503 ProblemDetail itself.
-Test added: `ApiKeyAuthenticationFilterTest` (503, problem+json, no internal detail, chain not called).
-Nothing was lost: no 202 was ever given for an event that was not saved.
+Failure test 4 stops PostgreSQL for 30 s while events keep arriving. API.md promises 503
+("storage unavailable, retry later") in that case, because 503 tells the sender to send again,
+and 500 means "our bug". On 2026-12-08, round 2 showed replies of 500 during the outage, and a
+reported 202. Nothing was lost in any run (missing = 0). There were three separate causes.
 
-Follow-up (the next three rounds still showed a few 500s per outage): at the moment PostgreSQL
-shuts down it ends open connections with SQL state 57P01 ("terminating connection due to
-administrator command"). Hibernate reports that as a generic `JpaSystemException`, not as a
-resource failure. Fix: one rule, `StorageFailures.isUnavailable`, used by both the filter and
-`ApiExceptionHandler`: resource-failure exceptions, or any cause that is an `SQLException` with SQL
-state class 08 (connection) or 57 (operator intervention), mean 503. Other database errors (for
-example bad SQL, state 42) stay 500 so real bugs are not hidden.
-Tests added: `StorageFailuresTest`, and the shutdown case in `ApiKeyAuthenticationFilterTest`.
+### Bug 1: 500 instead of 503, path 1: the API-key check runs before Spring MVC
+- **Where:** `ApiKeyAuthenticationFilter`, the security filter that looks up the API key in
+  PostgreSQL on every `/v1/*` request.
+- **Cause:** with PostgreSQL down, Hikari (the connection pool) waited 3 s for a connection and
+  then threw `DataAccessResourceFailureException`. `ApiExceptionHandler` turns that exception into
+  503, but it only sees exceptions from controllers. A filter runs BEFORE the controller layer, so
+  the exception went straight to the servlet container, which answers 500.
+- **Fix:** the filter catches the error itself, asks `StorageFailures.isUnavailable` whether it
+  means "database unavailable", and if so writes a 503 ProblemDetail (no internal details) and stops.
+  Any other error is thrown on, so real bugs are not hidden.
+- **Covered by:** `ApiKeyAuthenticationFilterTest` (pool timeout, resource failure, shutdown: all
+  503 and the request goes no further; an unrelated error is NOT turned into 503), and failure
+  test 4, which records every status seen during the outage.
 
-### Bug 2 (in the test, not in Dakiya): requests were judged by when they were SENT (2026-12-08, test 4, round 2)
-What happened: test 4 reported a 202 "while PostgreSQL was stopped", although every accepted event
-was delivered (missing = 0).
-Cause: a request sent a moment before `docker compose start postgres` waited up to 3 s for a database
-connection, got one after the restart, saved the event and rightly replied 202. The script counted
-it as "during the outage" because it was sent then.
-Fix: `run.py` records when each reply ARRIVED and checks replies received while the service was
-stopped, which is what the plan's condition says ("while it was stopped the API never replied 202").
-A wrong 202 while PostgreSQL is down would still be caught. Round 1 had passed only because no
-request happened to straddle the restart. All three rounds were run again after both fixes.
+### Bug 2: 500 instead of 503, path 2: PostgreSQL ending connections while shutting down
+- **Where:** anywhere a query is running at the moment PostgreSQL stops: the filter above and any
+  controller (through `ApiExceptionHandler`).
+- **Cause:** found after Bug 1 was fixed, because the next three rounds still showed a few 500s per
+  outage. When PostgreSQL shuts down it ends open connections with SQL state 57P01 ("terminating
+  connection due to administrator command"). Hibernate reports that as a generic
+  `JpaSystemException`, not as a resource failure, so neither the filter's first fix nor
+  `ApiExceptionHandler` recognised it.
+- **Fix:** one shared rule, `StorageFailures.isUnavailable`, used by both the filter and
+  `ApiExceptionHandler`. "Unavailable" means: a resource-failure exception, or any cause in the chain
+  that is an `SQLException` whose SQL state starts with 08 (connection problem) or 57 (operator
+  intervention, such as a shutdown). Other database errors, for example bad SQL (state 42), stay 500.
+- **Covered by:** `StorageFailuresTest` (which errors count as unavailable and which do not),
+  `ApiExceptionHandlerTest` (inside a controller: resource failure and shutdown give 503, bad SQL
+  gives 500), the shutdown case in `ApiKeyAuthenticationFilterTest`, and failure test 4: in all three
+  final rounds every reply during the outage was 503.
+
+### Bug 3 (in the test script, not in Dakiya): requests judged by when they were SENT
+- **What happened:** test 4 reported a 202 "while PostgreSQL was stopped", although every accepted
+  event was delivered.
+- **Cause:** a request sent a moment before `docker compose start postgres` waited up to 3 s for a
+  database connection, got one after PostgreSQL was back, saved the event and correctly replied 202.
+  The script put that request in the outage window because it was SENT then.
+- **Why it mattered:** the plan's condition is "while it was stopped the API never replied 202",
+  which is about what the API SAYS during the outage. Judged by send time, the test failed on correct
+  behaviour. That is dangerous in two ways: a false alarm could push someone to "fix" correct code,
+  and the test passed in round 1 only by luck (no request happened to straddle the restart), so a
+  pass did not mean what it seemed to mean.
+- **Fix:** `run.py` records when each reply ARRIVED and checks only replies received while the
+  service was stopped. A real wrong 202 during the outage is still caught. All three rounds were run
+  again after all three fixes (RESULTS.md).
