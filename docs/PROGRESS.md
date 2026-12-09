@@ -1,6 +1,6 @@
 # Progress
-Current phase: 9 (Phase 8 waits for one full test run)
-Last updated: 2026-12-09
+Current phase: 9
+Last updated: 2026-12-10
 
 ## Done
 - [x] Phase 0: tools checked, Git, CLAUDE.md, docs skeleton
@@ -17,14 +17,14 @@ Last updated: 2026-12-09
       Demo: tampered body and 10-minute-old timestamp both 401; 169.254.169.254, 127.0.0.1, 10.0.0.5, [::1] all 400.
       152 tests pass (138 dakiya-server + 14 receiver-sim).
 - Phases 4 to 7 were written first and tested together; see DECISIONS.md 19 and 20.
+- [x] Phase 8: failure tests 15 of 15 passed (0 of 11,333 accepted events missing, 0 DEAD); load comparison
+      v0-direct vs Dakiya in RESULTS.md; two 500-instead-of-503 bugs fixed (DECISIONS.md).
+      162 tests pass (148 dakiya-server + 14 receiver-sim), 2026-12-10.
 
 ## In progress
-- Phase 8: failure tests 15 of 15 passed (0 of 11,333 accepted events missing) and the load comparison
-  v0-direct vs Dakiya are written up in RESULTS.md; two 500-instead-of-503 bugs fixed (DECISIONS.md).
-  Still to do: `./mvnw verify` with Docker running, record the test count here, tag phase-8, quiz.
 - Phase 9: README (results, what breaks, design principles, limitations at 100x), INTERVIEW.md
-  (24 questions) and learning/phase-9.md written. Still to do: fresh-clone check, secret search,
-  clean-up, CI check, resume bullets, tags phase-9 and v1.0. No push without asking.
+  (24 questions) and learning/phase-9.md written. Secret search done (none found); CI runner and JDK pinned. Still to do:
+  fresh-clone check, clean-up re-run, resume bullets, tags phase-9 and v1.0. No push without asking.
 
 ## Versions already checked (7 December 2026)
 - Spring Boot 4.2.0 (manages Kafka 4.4.0, Flyway 12.11.0, Jackson 3.1.8,
