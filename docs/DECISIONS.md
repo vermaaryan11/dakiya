@@ -196,6 +196,26 @@ functions); retry the claim at once when it returns fewer rows than asked.
 Why: The publisher runs every 100 ms, so rows skipped in one run are claimed in the next.
 What it costs us: With several worker processes, a run can occasionally do less work than it could.
 
+## Decision 21: A local live dashboard as a demo tool (2026-12-10)
+Problem: Aryan wanted to SEE the real system working, and record it, not only read test output.
+Running Dakiya online needs a server with 2 to 3 GB of memory (a credit card or money).
+Choice: `tests/demo/dashboard.py`, a small Python server (standard library only) on
+127.0.0.1:8090. It creates its own demo sender, polls Dakiya's delivery summary and receiver-sim's
+stats every second, and has buttons for sending events, receiver modes, killing/starting the
+worker, stopping/starting Kafka and PostgreSQL, and replaying DEAD deliveries. "Missing" is
+computed like the failure tests (accepted IDs minus received IDs).
+Other options: a page inside dakiya-server (adds a UI and the admin token to the product, plus
+CORS to reach receiver-sim); a public browser simulation (not the real system); deploying to a
+cloud server (costs money, needs rate limits and HTTPS first).
+Why: No change to the tested product code, no new library, the API key stays in the Python
+process and never reaches the browser. It listens on 127.0.0.1 only, answers only Host
+127.0.0.1/localhost, and every POST needs the header `X-Dashboard: 1`, so another website cannot
+press its buttons.
+What it costs us: It is a demo tool with no automated tests. It was checked by hand on 2026-12-10:
+worker killed with 50 SENDING -> 300 accepted, 300 received, 50 repeats, missing 0; PostgreSQL
+stopped -> 20 requests refused with 503, the page kept working; after restart 320 accepted,
+320 delivered, missing 0.
+
 ## Bugs found by failure testing
 
 Failure test 4 stops PostgreSQL for 30 s while events keep arriving. API.md promises 503

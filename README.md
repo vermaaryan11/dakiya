@@ -107,6 +107,13 @@ For a demo, first restart with short waits (2 s, 5 s, 10 s, 20 s, 40 s; DEAD aft
 Full API: [docs/API.md](docs/API.md), including how a receiver verifies the signature.
 Stop with `docker compose stop` (keeps the data).
 
+### Watch it live
+`python tests/demo/dashboard.py`, then open http://127.0.0.1:8090. One page shows the deliveries
+moving PENDING -> QUEUED -> SENDING -> DELIVERED / DEAD every second, and "accepted vs received vs
+missing". Its buttons send events, break the receiver, kill and start the worker, stop and start
+Kafka or PostgreSQL, and replay DEAD deliveries. It needs Python 3 and the stack running (the fast
+profile makes recovery take seconds). See [DECISIONS.md, Decision 21](docs/DECISIONS.md#decision-21-a-local-live-dashboard-as-a-demo-tool-2026-12-10).
+
 ## What breaks -> what happens
 "Lease" = a time limit on a claim. If the claimer has not finished by then, the sweeper
 (`LeaseSweepService`) takes the row back.
